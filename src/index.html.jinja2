@@ -193,14 +193,7 @@
         window.__WOSE_MODEL__ = {
             workerUrl: "./{{ ctx.worker_script_name }}",
             modelRuntime: {{ ctx.runtime.value | json_dump }},
-            defaultCustomization: {
-                {% for entry in ctx.params -%}
-                    "{{ entry.name }}":
-                    {%- if entry.definition["type"] == "boolean" %}{% if entry.definition["initial"] %}true{% else %}false{% endif %}
-                    {%- elif entry.definition["type"] == "string" %}"{{ entry.definition["initial"] }}"
-                    {%- else %}{{ entry.definition["initial"] }}{% endif %},
-                {% endfor %}
-            },
+            defaultCustomization: {{ ctx.default_customization() | json_script }},
             additionalParamNames: [
                 {% for entry in ctx.params -%}
                     {%- if entry.definition["origin"] == "additional" -%}
@@ -213,9 +206,13 @@
             exportFileStem: {% if ctx.config.export_file_stem is not none %}{{ ctx.config.export_file_stem.model_dump(by_alias=True) | json_dump }}{% elif config.project.export_filename_prefix %}{{ {'fixed': config.project.export_filename_prefix} | json_dump }}{% else %}null{% endif %},
             umamiTrackRender: {% if ctx.config.umami_track_render is not none %}{{ ctx.config.umami_track_render | json_dump }}{% else %}null{% endif %},
             umamiTrackExport: {% if ctx.config.umami_track_export is not none %}{{ ctx.config.umami_track_export | json_dump }}{% else %}null{% endif %},
+            parameterSchema: {{ ctx.parameter_schema() | json_script }},
         };
     </script>
     <script type="module" src="./{{ static_dir }}/editor/main.js"></script>
+    {% for url in ctx.script_urls %}
+    <script type="module" src="./{{ url | e }}"></script>
+    {% endfor %}
     {% if config.project.head_extra %}
     {{ config.project.head_extra | safe }}
     {% endif %}
@@ -360,8 +357,8 @@
                 <div class="input-group customizer-group" attr-name="{{ param.name }}">
                     <select class="form-select customizer" id="{{ pid }}" attr-name="{{ param.name }}" autocomplete="off">
                         {% for option in param.definition['options'] %}
-                            <option value='{{ option['value'] | json_dump }}'
-                                    {% if option['value'] == param.definition["initial"] %}selected{% endif %}>{{ option['name'] }}</option>
+                            <option value="{{ option['value'] | json_dump | e }}"
+                                    {% if option['value'] == param.definition["initial"] %}selected{% endif %}>{{ option['name'] | e }}</option>
                         {% endfor %}
                     </select>
                     {{ render_param_common(param.name) }}
@@ -382,7 +379,7 @@
                 </div>
             {% else %}
                 <div class="input-group customizer-group" attr-name="{{ param.name }}">
-                    <input class="form-control customizer" type="text" id="{{ pid }}" value="{{ param.definition["initial"] }}"
+                    <input class="form-control customizer" type="text" id="{{ pid }}" value="{{ param.definition["initial"] | e }}"
                            attr-name="{{ param.name }}" autocomplete="off">
                     {{ render_param_common(param.name) }}
                 </div>

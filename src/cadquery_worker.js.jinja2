@@ -55,9 +55,10 @@ let firstRenderDone = false
 
 /**
  * Report progress. With a step of FIRST_RENDER_STEPS (only during the first
- * render), the page shows a progress bar.
+ * render), the page shows a progress bar. Progress of one request carries its
+ * id; progress without an id (loading the runtime) is shared.
  */
-function progress(message, step = null) {
+function progress(message, step = null, id = undefined) {
     logInfo(message)
     let bar = null
     if (step && !firstRenderDone) {
@@ -65,7 +66,7 @@ function progress(message, step = null) {
         const next = FIRST_RENDER_STEPS[names[names.indexOf(step) + 1]]
         bar = { from: FIRST_RENDER_STEPS[step].start, to: next ? next.start : 1, seconds: FIRST_RENDER_STEPS[step].seconds }
     }
-    self.postMessage({ type: "progress", message, bar })
+    self.postMessage({ type: "progress", id, message, bar })
 }
 
 async function fetchBytes(url) {
@@ -197,8 +198,8 @@ import cadquery
 }
 
 /** Download a bundle and write its files below a directory. */
-async function loadBundle(pyodide, name, url, directory, label) {
-    progress(`Loading ${label}…`)
+async function loadBundle(pyodide, name, url, directory, label, id) {
+    progress(`Loading ${label}…`, null, id)
     const files = await timed(`download and unpack ${label}`, () => prepareInHelper(name, url))
     for (const file of files) {
         writeFile(pyodide, `${directory}/${file.name}`, file.data)
@@ -207,9 +208,9 @@ async function loadBundle(pyodide, name, url, directory, label) {
 
 /**
  * Load what a model needs but isn't loaded yet: deferred Pyodide packages, the
- * on-demand site-packages bundle and fonts.
+ * on-demand site-packages bundle and fonts. Progress goes to request `id`.
  */
-async function loadMissing(pyodide, runner, missing) {
+async function loadMissing(pyodide, runner, missing, id) {
     const known = (name) => DEFERRED_PACKAGES.includes(name) ||
         (name === ON_DEMAND_DOWNLOAD && ON_DEMAND_URL) || (name === FONTS_DOWNLOAD && FONTS_URL)
     const unknown = missing.filter((name) => loadedOnDemand.has(name) || !known(name))
@@ -221,19 +222,19 @@ async function loadMissing(pyodide, runner, missing) {
         // All of them: they depend on each other, and loading them one by one
         // could take a retry each.
         const all = DEFERRED_PACKAGES.filter((name) => !loadedOnDemand.has(name))
-        progress(`Loading ${all.join(", ")}…`)
+        progress(`Loading ${all.join(", ")}…`, null, id)
         await timed(`load ${all.join(", ")}`, () =>
             pyodide.loadPackage(all, { messageCallback: logInfo, errorCallback: logError }))
         all.forEach((name) => loadedOnDemand.add(name))
     }
     if (missing.includes(ON_DEMAND_DOWNLOAD)) {
         const sitePackages = pyodide.runPython("import sysconfig; sysconfig.get_paths()['purelib']")
-        await loadBundle(pyodide, ON_DEMAND_DOWNLOAD, ON_DEMAND_URL, sitePackages, ON_DEMAND_MODULES.join(", "))
+        await loadBundle(pyodide, ON_DEMAND_DOWNLOAD, ON_DEMAND_URL, sitePackages, ON_DEMAND_MODULES.join(", "), id)
         pyodide.pyimport("lazy_imports").mark_downloaded(ON_DEMAND_DOWNLOAD)
         loadedOnDemand.add(ON_DEMAND_DOWNLOAD)
     }
     if (missing.includes(FONTS_DOWNLOAD)) {
-        await loadBundle(pyodide, FONTS_DOWNLOAD, FONTS_URL, runner.FONT_DIR, "fonts")
+        await loadBundle(pyodide, FONTS_DOWNLOAD, FONTS_URL, runner.FONT_DIR, "fonts", id)
         runner.fonts_downloaded()
         loadedOnDemand.add(FONTS_DOWNLOAD)
     }
@@ -292,7 +293,7 @@ function combineMeshes(parts) {
     return { positions, colors }
 }
 
-function postError(e) {
+function postError(id, e) {
     logError(e)
     let summary = formatErrorForMessage(e)
     if (e && e.type && typeof e.message === "string") {
@@ -302,20 +303,38 @@ function postError(e) {
     }
     self.postMessage({
         type: "error",
+        id,
         error: summary,
         stack: String(e && e.stack ? e.stack : ""),
         log: getLog(),
     })
 }
 
-async function render({ input, normalParams, additionalParams, previewStyle }) {
+// The parameters of the runner's last successful build, which STEP export
+// uses (see renderKey).
+let lastBuildKey = null
+
+/** Identifies a build, so that export can tell whether it needs to rebuild. */
+function renderKey({ input, normalParams, additionalParams }) {
+    return JSON.stringify([input, normalParams, additionalParams])
+}
+
+/**
+ * Build the model in Python. The runner keeps the result for STEP export.
+ *
+ * @returns {Promise<{parts: object[], timings: object, start: number}>} start is
+ *   when building started, after the runtime was ready
+ */
+async function build(request) {
+    const { id, input, normalParams, additionalParams } = request
     const { pyodide, runner } = await getRuntime()
     if (!INPUT_FILES.has(input)) {
         throw new Error(`Unknown input file: ${input}`)
     }
     const params = { ...normalParams, ...additionalParams }
     logInfo("Parameters:", params)
-    progress("Rendering…", "render")
+    progress("Rendering…", "render", id)
+    lastBuildKey = null
 
     const start = performance.now()
     let timings = {}
@@ -334,8 +353,8 @@ async function render({ input, normalParams, additionalParams, previewStyle }) {
                 // The model needs packages that are only loaded on demand.
                 // loadMissing throws for anything already loaded, so this
                 // retries at most once per download.
-                await loadMissing(pyodide, runner, converted.missing)
-                progress("Rendering…", "render")
+                await loadMissing(pyodide, runner, converted.missing, id)
+                progress("Rendering…", "render", id)
                 continue
             }
             timings = converted.timings
@@ -349,10 +368,15 @@ async function render({ input, normalParams, additionalParams, previewStyle }) {
         }
     }
     logInfo("Parts:", parts.map((p) => `${p.name} (${p.positions.length / 9} triangles)`).join(", "))
+    lastBuildKey = renderKey(request)
+    return { parts, timings, start }
+}
 
+async function render(request) {
+    const { parts, timings, start } = await build(request)
     const pythonDone = performance.now()
     const mesh = combineMeshes(parts)
-    const glb = await meshToGlb(mesh, previewStyle || "shaded")
+    const glb = await meshToGlb(mesh, request.previewStyle || "shaded")
     const glbDone = performance.now()
     const stl = offMeshToBinaryStl(mesh)
     const end = performance.now()
@@ -360,19 +384,29 @@ async function render({ input, normalParams, additionalParams, previewStyle }) {
     logInfo(`[render] build ${s(timings.build * 1000)}, tessellate ${s(timings.tessellate * 1000)}, ` +
         `python total ${s(pythonDone - start)}, glb ${s(glbDone - pythonDone)}, stl ${s(end - glbDone)}, ` +
         `worker total ${s(end - start)}`)
-    self.postMessage({ type: "ok", glb, stl, camera: null })
+    self.postMessage({ type: "ok", id: request.id, glb, stl, camera: null })
 }
 
-async function exportFile({ format }) {
+/**
+ * Export the model built from the request's parameters. Usually that is the
+ * runner's last build; if another render ran since (e.g. one started by a
+ * project script), build it again first.
+ */
+async function exportFile(request) {
+    const { id, format } = request
     const { pyodide, runner } = await getRuntime()
     if (format !== "step") {
         throw new Error(`Unsupported export format: ${format}`)
+    }
+    if (lastBuildKey !== renderKey(request)) {
+        logInfo("Rebuilding the model for export")
+        await build(request)
     }
     const output = "/tmp/export.step"
     runner.export_step(output)
     const bytes = pyodide.FS.readFile(output)
     pyodide.FS.unlink(output)
-    self.postMessage({ type: "export-ok", format, bytes })
+    self.postMessage({ type: "export-ok", id, format, bytes })
 }
 
 self.addEventListener("message", (event) => {
@@ -404,9 +438,13 @@ self.addEventListener("message", (event) => {
             try {
                 await render(msg)
             } catch (e) {
-                postError(e)
+                postError(msg.id, e)
             } finally {
-                firstRenderDone = true
+                // Only a render whose progress is shown (the editor's, not
+                // one started by a project script) uses up the bar.
+                if (msg.reportProgress) {
+                    firstRenderDone = true
+                }
             }
         } else if (msg.type === "export") {
             try {
@@ -415,6 +453,7 @@ self.addEventListener("message", (event) => {
                 logError(e)
                 self.postMessage({
                     type: "export-error",
+                    id: msg.id,
                     format: msg.format,
                     error: formatErrorForMessage(e),
                     log: getLog(),

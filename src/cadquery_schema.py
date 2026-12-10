@@ -93,12 +93,19 @@ def _convert_field(
         maximum = node.get("maximum", node.get("exclusiveMaximum"))
         if minimum is not None:
             param["min"] = minimum
+            if "minimum" not in node:
+                # Kept for the scripting API's parameter schema
+                param["exclusive-min"] = True
         if maximum is not None:
             param["max"] = maximum
+            if "maximum" not in node:
+                param["exclusive-max"] = True
         if "multipleOf" in node:
             param["step"] = node["multipleOf"]
         elif node.get("type") == "integer":
             param["step"] = 1
+        if node.get("type") == "integer":
+            param["integer"] = True
     elif node.get("type") == "string":
         param["type"] = "string"
     elif node.get("type") == "array":

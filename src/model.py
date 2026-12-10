@@ -75,6 +75,72 @@ class Parameter:
     def name(self):
         return self.definition["name"]
 
+
+def default_value(definition: typing.Mapping[str, typing.Any]) -> typing.Any:
+    """A parameter's default, as the editor uses it."""
+    if definition["type"] == "boolean":
+        return bool(definition["initial"])
+    return definition["initial"]
+
+
+def parameter_schema(params: typing.Sequence[Parameter]) -> dict:
+    """JSON Schema of a model's parameters, for the scripting API.
+
+    The properties are keyed by the names that the API takes (dotted for
+    nested CadQuery parameters), in sidebar order. Ranges become
+    ``minimum``/``maximum`` (exclusive, and ``integer``, where a CadQuery
+    model says so); the step is only an annotation (``x-step``),
+    since OpenSCAD accepts values between steps and ``multipleOf`` is
+    unreliable for fractions. ``x-group`` names the tab and ``x-order`` is
+    the position, for names that JavaScript would reorder (e.g. "1").
+    """
+    properties: dict[str, typing.Any] = {}
+    for order, param in enumerate(params):
+        definition = param.definition
+        initial = definition["initial"]
+        value_schema: dict[str, typing.Any] = {}
+        kind = definition["type"]
+        is_vector = kind == "number" and isinstance(initial, list)
+        value_schema["type"] = kind if kind in ("number", "string", "boolean") else "string"
+        if kind == "number" and definition.get("integer"):
+            # Only CadQuery models know that a number must be whole
+            value_schema["type"] = "integer"
+        if "options" in definition:
+            value_schema["oneOf"] = [
+                {"const": option["value"], "title": str(option["name"])}
+                for option in definition["options"]
+            ]
+        if "min" in definition:
+            key = "exclusiveMinimum" if definition.get("exclusive-min") else "minimum"
+            value_schema[key] = definition["min"]
+        if "max" in definition:
+            key = "exclusiveMaximum" if definition.get("exclusive-max") else "maximum"
+            value_schema[key] = definition["max"]
+        if "step" in definition:
+            value_schema["x-step"] = definition["step"]
+
+        if is_vector:
+            prop = {
+                "type": "array",
+                "items": value_schema,
+                "minItems": len(initial),
+                "maxItems": len(initial),
+            }
+        else:
+            prop = value_schema
+        prop["default"] = default_value(definition)
+        if definition.get("caption"):
+            prop["description"] = definition["caption"]
+        prop["x-group"] = param.group.name
+        prop["x-order"] = order
+        properties[param.name] = prop
+    return {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": properties,
+        "additionalProperties": False,
+    }
+
 def extend_merge[T: pydantic.BaseModel](base_t: T, add_t: T) -> T:
     def merge_value(base, add):
         if base is None:
@@ -113,6 +179,7 @@ class ScadContext:
         self.link = self.html_file
         self.relative: str = ""  # Set later in main()
         self.worker_script_name: str = ""  # Set later in main()
+        self.script_urls: typing.List[str] = []  # Set later in main()
 
         definitions = loader.load_and_merge(config)
         groups = {}
@@ -132,6 +199,12 @@ class ScadContext:
 
     def name(self):
         return os.path.splitext(os.path.basename(self.config.file))[0]
+
+    def parameter_schema(self) -> dict:
+        return parameter_schema(self.params)
+
+    def default_customization(self) -> dict:
+        return {param.name: default_value(param.definition) for param in self.params}
 
     @property
     def runtime(self) -> config_generated.Runtime:

@@ -103,3 +103,18 @@ def test_unsupported_types(annotation, default):
     )
     with pytest.raises(cadquery_schema.SchemaError, match="'value'"):
         convert(cls)
+
+
+class Bounds(BaseModel):
+    count: int = Field(4, gt=0, le=10)
+    ratio: float = Field(0.5, ge=0, lt=1)
+
+
+def test_integer_and_exclusive_bounds_are_kept():
+    params = convert(Bounds)
+    assert params["count"]["integer"] is True
+    assert params["count"]["min"] == 0 and params["count"]["exclusive-min"] is True
+    assert params["count"]["max"] == 10 and "exclusive-max" not in params["count"]
+    assert "integer" not in params["ratio"]
+    assert params["ratio"]["min"] == 0 and "exclusive-min" not in params["ratio"]
+    assert params["ratio"]["max"] == 1 and params["ratio"]["exclusive-max"] is True

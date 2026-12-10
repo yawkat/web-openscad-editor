@@ -11,6 +11,7 @@ import jinja2
 import shutil
 import hashlib
 import tomllib
+import urllib.parse
 
 import cadquery_build
 import cadquery_deps
@@ -180,6 +181,14 @@ def main():
         ctx = model.ScadContext(inp, ParamsLoaderImpl())
         contexts.append(ctx)
 
+    # Check the scripts before the output is changed, so that a wrong path
+    # doesn't leave old pages pointing at removed files.
+    project_scripts = config.project.scripts or []
+    scripts = resolve_scripts(
+        [*project_scripts, *(p for ctx in contexts for p in ctx.config.scripts or [])],
+        config_dir,
+    )
+
     scad_root = os.path.commonpath([os.path.dirname(p.config.file) for p in contexts])
 
     # Each runtime's worker only loads the files of its own models.
@@ -220,6 +229,7 @@ def main():
         undefined=jinja2.StrictUndefined,
     )
     j2env.filters["json_dump"] = json.dumps
+    j2env.filters["json_script"] = json_for_script
     cas_dir = "cas"
     cas_out = os.path.join(args.output, cas_dir)
     os.makedirs(cas_out, exist_ok=True)
@@ -312,6 +322,12 @@ def main():
     for ctx in contexts:
         ctx.worker_script_name = worker_script_names[ctx.runtime]
 
+    script_urls = copy_scripts(scripts, config_dir, args.output)
+    for ctx in contexts:
+        ctx.script_urls = list(
+            dict.fromkeys(script_urls[p] for p in [*project_scripts, *(ctx.config.scripts or [])])
+        )
+
     has_index = False
     for ctx in contexts:
         index = ctx.config.index
@@ -360,6 +376,75 @@ def write_worker(
     with open(os.path.join(output, name), "w") as f:
         f.write(source)
     return name
+
+
+def json_for_script(value: typing.Any) -> str:
+    """JSON that is safe inside an inline <script>, even if strings contain "</script>"."""
+    return (
+        json.dumps(value)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
+
+
+def resolve_scripts(
+    paths: typing.Iterable[str], config_dir: str
+) -> typing.Dict[str, str]:
+    """Check the configured `scripts`, before anything is written.
+
+    :return: each configured path's path relative to the configuration file
+    """
+    config_dir = config_dir or "."
+    files: typing.Dict[str, str] = {}
+    for path in paths:
+        if path in files:
+            continue
+        full = os.path.normpath(os.path.join(config_dir, path))
+        rel = os.path.relpath(full, config_dir)
+        if os.path.isabs(path) or rel == ".." or rel.startswith(".." + os.sep):
+            raise SystemExit(
+                f"Script {path!r} must be inside the configuration file's directory"
+            )
+        if not os.path.isfile(full):
+            raise SystemExit(f"Script {path!r} not found at {full}")
+        files[path] = rel
+    return files
+
+
+def copy_scripts(
+    files: typing.Mapping[str, str], config_dir: str, output: str
+) -> typing.Dict[str, str]:
+    """Copy scripts from `resolve_scripts` into ``scripts.<hash>/`` in the output.
+
+    The files keep their paths relative to the configuration file, so that
+    scripts can import each other with relative imports. The directory name
+    changes with their contents, so browsers don't use stale copies. Older
+    ``scripts.*`` directories are removed.
+
+    :return: the URL of each configured path, relative to the output
+    """
+    config_dir = config_dir or "."
+    scripts_hash = hashlib.sha256()
+    for path, rel in sorted(files.items(), key=lambda item: item[1]):
+        scripts_hash.update(rel.encode("utf-8") + b"\0")
+        with open(os.path.join(config_dir, path), "rb") as f:
+            scripts_hash.update(hashlib.sha256(f.read()).digest())
+    scripts_dir = f"scripts.{scripts_hash.hexdigest()[:12]}" if files else None
+
+    for entry in os.listdir(output):
+        entry_path = os.path.join(output, entry)
+        if entry.startswith("scripts.") and entry != scripts_dir and os.path.isdir(entry_path):
+            shutil.rmtree(entry_path)
+
+    urls: typing.Dict[str, str] = {}
+    for path, rel in files.items():
+        dest = os.path.join(output, scripts_dir, rel)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        shutil.copyfile(os.path.join(config_dir, path), dest)
+        rel_url = "/".join(rel.split(os.sep))
+        urls[path] = urllib.parse.quote(f"{scripts_dir}/{rel_url}")
+    return urls
 
 
 pattern_include = re.compile(r"^\s*(?:include|use)\s+<(.+)>\s*$")

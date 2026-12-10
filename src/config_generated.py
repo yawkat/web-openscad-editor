@@ -19,6 +19,10 @@ class Project(BaseModel):
     head_extra: str | None = Field(
         '', alias='head-extra', description='HTML injected at end of <head> tag'
     )
+    scripts: list[str] | None = Field(
+        [],
+        description='JavaScript module files, relative to this configuration file, that are copied into the output and loaded on every model page (see the scripting API)',
+    )
 
 
 class FontSource(Enum):
@@ -185,6 +189,10 @@ class ModelConfig(BaseModel):
     )
     description_extra_html: str | None = Field(
         None, alias='description-extra-html', description='Per-file HTML description'
+    )
+    scripts: list[str] | None = Field(
+        [],
+        description="JavaScript module files, relative to the configuration file, that are copied into the output and loaded on this model's page (see the scripting API)",
     )
     preview_style: PreviewStyle | None = Field(
         None,
