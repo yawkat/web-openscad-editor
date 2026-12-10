@@ -285,3 +285,38 @@ def test_inherited_object_names_are_unknown_parameters():
         assert.equal(worker.posted.length, 0);
         """
     )
+
+
+def test_message_error_fails_only_the_oldest_request_and_keeps_the_worker():
+    run_node(
+        """
+        const worker = new FakeWorker();
+        const client = makeClient(worker);
+        const first = client.render({});
+        const second = client.render({});
+        worker.emit("messageerror", { message: "could not clone" });
+        await assert.rejects(first, (e) => {
+            assert.equal(e.message, "Worker message error");
+            assert.equal(e.log, "could not clone");
+            return true;
+        });
+        assert.ok(!worker.terminated);
+        worker.reply({ type: "ok", id: worker.posted[1].id, glb: "g", stl: "s", camera: null });
+        assert.equal((await second).stl, "s");
+        // Nothing pending: nothing to fail
+        worker.emit("messageerror", { message: "again" });
+        """
+    )
+
+
+def test_only_renders_with_progress_report_it():
+    run_node(
+        """
+        const worker = new FakeWorker();
+        const client = makeClient(worker);
+        client.render({}, { onProgress: () => {} });
+        client.render({});
+        client.exportFile({}, "step");
+        assert.deepEqual(worker.posted.map((m) => m.reportProgress), [true, false, undefined]);
+        """
+    )

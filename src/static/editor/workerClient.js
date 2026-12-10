@@ -106,8 +106,21 @@ export function createWorkerClient({
         });
 
         target.addEventListener("messageerror", (event) => {
+            // A reply could not be deserialized, but the worker is fine. It
+            // answers requests in order, so the reply most likely belonged to
+            // the oldest pending request: fail that one, so it doesn't hang.
             console.error("Worker message error", event);
-            discardWorker(target, "Worker message error", event);
+            if (target !== worker) {
+                return;
+            }
+            const [oldest] = pending.entries();
+            if (oldest) {
+                const [id, { reject }] = oldest;
+                pending.delete(id);
+                const error = new Error("Worker message error");
+                error.log = String(event && event.message ? event.message : event);
+                reject(error);
+            }
         });
 
         target.addEventListener("message", (event) => {
@@ -200,8 +213,14 @@ export function createWorkerClient({
      * @returns {Promise<{glb: ArrayBuffer, stl: ArrayBuffer, camera: object|null}>}
      *   rejects with an Error whose `log` property holds the model's log
      */
-    function render(params = {}, { onProgress = () => {} } = {}) {
-        return request({ type: "render", previewStyle: previewStyle || "shaded" }, params, onProgress);
+    function render(params = {}, { onProgress = null } = {}) {
+        // reportProgress tells the CadQuery worker that this render's progress
+        // is shown, so it gets the first-render progress bar.
+        return request(
+            { type: "render", previewStyle: previewStyle || "shaded", reportProgress: onProgress !== null },
+            params,
+            onProgress ?? (() => {}),
+        );
     }
 
     /**

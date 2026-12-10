@@ -181,6 +181,14 @@ def main():
         ctx = model.ScadContext(inp, ParamsLoaderImpl())
         contexts.append(ctx)
 
+    # Check the scripts before the output is changed, so that a wrong path
+    # doesn't leave old pages pointing at removed files.
+    project_scripts = config.project.scripts or []
+    scripts = resolve_scripts(
+        [*project_scripts, *(p for ctx in contexts for p in ctx.config.scripts or [])],
+        config_dir,
+    )
+
     scad_root = os.path.commonpath([os.path.dirname(p.config.file) for p in contexts])
 
     # Each runtime's worker only loads the files of its own models.
@@ -314,12 +322,7 @@ def main():
     for ctx in contexts:
         ctx.worker_script_name = worker_script_names[ctx.runtime]
 
-    project_scripts = config.project.scripts or []
-    script_urls = copy_scripts(
-        [*project_scripts, *(p for ctx in contexts for p in ctx.config.scripts or [])],
-        config_dir,
-        args.output,
-    )
+    script_urls = copy_scripts(scripts, config_dir, args.output)
     for ctx in contexts:
         ctx.script_urls = list(
             dict.fromkeys(script_urls[p] for p in [*project_scripts, *(ctx.config.scripts or [])])
@@ -385,17 +388,12 @@ def json_for_script(value: typing.Any) -> str:
     )
 
 
-def copy_scripts(
-    paths: typing.Iterable[str], config_dir: str, output: str
+def resolve_scripts(
+    paths: typing.Iterable[str], config_dir: str
 ) -> typing.Dict[str, str]:
-    """Copy the configured `scripts` into ``scripts.<hash>/`` in the output.
+    """Check the configured `scripts`, before anything is written.
 
-    The files keep their paths relative to the configuration file, so that
-    scripts can import each other with relative imports. The directory name
-    changes with their contents, so browsers don't use stale copies. Older
-    ``scripts.*`` directories are removed.
-
-    :return: the URL of each configured path, relative to the output
+    :return: each configured path's path relative to the configuration file
     """
     config_dir = config_dir or "."
     files: typing.Dict[str, str] = {}
@@ -411,7 +409,22 @@ def copy_scripts(
         if not os.path.isfile(full):
             raise SystemExit(f"Script {path!r} not found at {full}")
         files[path] = rel
+    return files
 
+
+def copy_scripts(
+    files: typing.Mapping[str, str], config_dir: str, output: str
+) -> typing.Dict[str, str]:
+    """Copy scripts from `resolve_scripts` into ``scripts.<hash>/`` in the output.
+
+    The files keep their paths relative to the configuration file, so that
+    scripts can import each other with relative imports. The directory name
+    changes with their contents, so browsers don't use stale copies. Older
+    ``scripts.*`` directories are removed.
+
+    :return: the URL of each configured path, relative to the output
+    """
+    config_dir = config_dir or "."
     scripts_hash = hashlib.sha256()
     for path, rel in sorted(files.items(), key=lambda item: item[1]):
         scripts_hash.update(rel.encode("utf-8") + b"\0")

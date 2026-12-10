@@ -440,7 +440,11 @@ self.addEventListener("message", (event) => {
             } catch (e) {
                 postError(msg.id, e)
             } finally {
-                firstRenderDone = true
+                // Only a render whose progress is shown (the editor's, not
+                // one started by a project script) uses up the bar.
+                if (msg.reportProgress) {
+                    firstRenderDone = true
+                }
             }
         } else if (msg.type === "export") {
             try {

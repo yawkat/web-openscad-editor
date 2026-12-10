@@ -1,8 +1,13 @@
+import os
 import re
 
 import pytest
 
-from generate import copy_scripts
+from generate import copy_scripts as copy_resolved, resolve_scripts
+
+
+def copy_scripts(paths, config_dir, output):
+    return copy_resolved(resolve_scripts(paths, config_dir), config_dir, output)
 
 
 def make_config_dir(tmp_path):
@@ -81,3 +86,16 @@ def test_bare_config_directory(tmp_path, monkeypatch):
     urls = copy_scripts(["batch.js"], "", str(output))
 
     assert urls["batch.js"].endswith("/batch.js")
+
+
+def test_resolving_checks_paths_without_writing(tmp_path):
+    config_dir, output = make_config_dir(tmp_path)
+    (output / "scripts.old").mkdir()
+
+    assert resolve_scripts(["batch.js", "./js/table.js"], str(config_dir)) == {
+        "batch.js": "batch.js",
+        "./js/table.js": os.path.join("js", "table.js"),
+    }
+    with pytest.raises(SystemExit, match="not found"):
+        resolve_scripts(["batch.js", "nope.js"], str(config_dir))
+    assert (output / "scripts.old").exists()

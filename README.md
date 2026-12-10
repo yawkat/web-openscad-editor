@@ -483,7 +483,8 @@ Rendering:
 - `getParameterSchema()`: the model's parameters as a [JSON Schema](https://json-schema.org/) (draft 2020-12) object
   schema, with one property per parameter, keyed like `getCustomization()`. Each has its `type`, `default` and, if the
   model gives one, `description`. Choices are listed as `oneOf: [{ const, title }]`, and ranges as `minimum` and
-  `maximum`. Vectors are arrays of fixed length. Three annotations that validators ignore describe the customizer:
+  `maximum` (for CadQuery models, also `exclusiveMinimum`/`exclusiveMaximum` and `type: "integer"` where the model
+  declares them). Vectors are arrays of fixed length. Three annotations that validators ignore describe the customizer:
   `x-group` is the parameter's tab, `x-order` its position, and `x-step` the step of a range. For example, the choices
   of a parameter are `editor.getParameterSchema().properties.Base_size.oneOf.map((option) => option.const)`.
 - `render(params)`: renders the model with `params` and resolves to `{ stl }`, where `stl` is a `Blob`. Parameters you

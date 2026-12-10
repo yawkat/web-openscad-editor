@@ -61,3 +61,27 @@ def test_json_for_script_cannot_end_the_script():
 
     assert "<" not in text and ">" not in text and "&" not in text
     assert json.loads(text) == value
+
+
+def test_cadquery_integers_and_exclusive_bounds():
+    params = [
+        param({"name": "count", "group": "Model", "type": "number", "initial": 3,
+               "min": 0, "exclusive-min": True, "max": 10, "step": 1, "integer": True}),
+        param({"name": "ratio", "group": "Model", "type": "number", "initial": 0.5,
+               "min": 0, "max": 1, "exclusive-max": True}),
+    ]
+
+    props = model.parameter_schema(params)["properties"]
+
+    assert props["count"]["type"] == "integer"
+    assert props["count"]["exclusiveMinimum"] == 0 and "minimum" not in props["count"]
+    assert props["count"]["maximum"] == 10
+    assert props["ratio"]["type"] == "number"
+    assert props["ratio"]["minimum"] == 0
+    assert props["ratio"]["exclusiveMaximum"] == 1 and "maximum" not in props["ratio"]
+
+
+def test_default_values_match_the_editor():
+    assert model.default_value({"type": "boolean", "initial": 1}) is True
+    assert model.default_value({"type": "string", "initial": 'say "hi" \\ </script>'}) == 'say "hi" \\ </script>'
+    assert model.default_value({"type": "number", "initial": [1, 2]}) == [1, 2]
