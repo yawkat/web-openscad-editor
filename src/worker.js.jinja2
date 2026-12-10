@@ -104,7 +104,7 @@ async function createInstance() {
     return instance
 }
 
-async function renderOnce({ input, normalParams, additionalParams, previewStyle }) {
+async function renderOnce({ id, input, normalParams, additionalParams, previewStyle }) {
     const instance = await createInstance()
 
     // Eagerly fetch all inputs once (parallel), then materialize them in each
@@ -180,19 +180,25 @@ async function renderOnce({ input, normalParams, additionalParams, previewStyle 
         }
         self.postMessage({
             type: "ok",
+            id: id,
             glb: glb,
             stl: stl,
             camera: camera,
         })
     } catch (e) {
-        logError(e)
-        self.postMessage({
-            type: "error",
-            error: formatErrorForMessage(e),
-            stack: String(e && e.stack ? e.stack : ""),
-            log: getLog(),
-        })
+        postRenderError(id, e)
     }
+}
+
+function postRenderError(id, e) {
+    logError(e)
+    self.postMessage({
+        type: "error",
+        id: id,
+        error: formatErrorForMessage(e),
+        stack: String(e && e.stack ? e.stack : ""),
+        log: getLog(),
+    })
 }
 
 self.addEventListener("message", (event) => {
@@ -202,25 +208,23 @@ self.addEventListener("message", (event) => {
     }
 
     // Serialize OpenSCAD runs to avoid concurrent FS/wasm access.
+    // Errors are caught per request so that one failure (e.g. while creating
+    // the instance) neither leaves the queue rejected nor loses the reply.
     runQueue = runQueue.then(async () => {
         if (msg.type !== "render") {
             return
         }
         resetLog()
-        await renderOnce({
-            input: msg.input,
-            normalParams: msg.normalParams,
-            additionalParams: msg.additionalParams,
-            previewStyle: msg.previewStyle,
-        })
-    })
-    runQueue.catch((e) => {
-        logError(e)
-        self.postMessage({
-            type: "error",
-            error: formatErrorForMessage(e),
-            stack: String(e && e.stack ? e.stack : ""),
-            log: getLog(),
-        })
+        try {
+            await renderOnce({
+                id: msg.id,
+                input: msg.input,
+                normalParams: msg.normalParams,
+                additionalParams: msg.additionalParams,
+                previewStyle: msg.previewStyle,
+            })
+        } catch (e) {
+            postRenderError(msg.id, e)
+        }
     })
 })

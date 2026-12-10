@@ -10,6 +10,8 @@ import { getModelConfig } from "./modelConfig.js";
 import { getDomRefs } from "./dom.js";
 import { createCustomizationController } from "./customization.js";
 import { createRenderer } from "./rendering.js";
+import { createWorkerClient } from "./workerClient.js";
+import { createScriptingApi, createScriptingUi } from "./scriptingApi.js";
 import {
     loadProfilesState,
     saveProfilesState,
@@ -20,15 +22,16 @@ import {
 const config = getModelConfig();
 const dom = getDomRefs();
 
-// The renderer is referenced in the customization callback, so we
-// declare it first and assign after both are constructed.
+// The renderer and scripting API are referenced in the customization
+// callback, so we declare them first and assign after all are constructed.
 let renderer;
+let scripting;
 
 const customization = createCustomizationController({
     defaultCustomization: config.defaultCustomization,
-    additionalParamNames: config.additionalParamNames,
     onChanged() {
         renderer.triggerAutoRender();
+        scripting.notifyCustomizationChanged();
     },
 });
 
@@ -303,22 +306,55 @@ function initProfilesUi() {
     renderList();
 }
 
-renderer = createRenderer({
-    workerUrl: config.workerUrl,
+const client = createWorkerClient({
+    createWorker: () => new Worker(config.workerUrl, { type: "module" }),
     scadInputPath: config.scadInputPath,
     previewStyle: config.previewStyle,
+    defaultCustomization: config.defaultCustomization,
+    additionalParamNames: config.additionalParamNames,
+    // Worker messages arrive after this module has finished, so the
+    // renderer exists by then.
+    onProgress: (message, bar) => renderer.showProgress(message, bar),
+});
+
+renderer = createRenderer({
+    client,
     exportFileStem: config.exportFileStem,
     umamiTrackRender: config.umamiTrackRender,
     umamiTrackExport: config.umamiTrackExport,
     dom,
     getCustomization: customization.getCurrentCustomization,
-    getAdditionalParamNames: customization.getAdditionalParamNames,
 });
 
 customization.attachInputListeners();
 
 // Expose for template-generated onclick="setValueFromButton(...)" attributes.
 window.setValueFromButton = (name, value) => customization.setValue(name, value);
+
+// ── scripting API (experimental, documented in README) ───────────────
+
+scripting = createScriptingApi({
+    client,
+    customization,
+    config,
+    ui: createScriptingUi({
+        controls: dom.controls,
+        insertBefore: dom.renderError,
+        // Bootstrap's bundle is a classic script at the end of the body, so
+        // it is only there once the page has loaded.
+        getBootstrap: () => window.bootstrap,
+    }),
+});
+
+/**
+ * Publish the API once the customization from the URL and default profiles
+ * is applied, and the editor's first render is queued, so that scripts see
+ * the user's values and their renders don't delay the first preview.
+ */
+function publishScriptingApi() {
+    window.webOpenscadEditor = scripting.api;
+    window.dispatchEvent(new CustomEvent("web-openscad-editor:ready", { detail: scripting.api }));
+}
 
 // ── navigation & initial render ──────────────────────────────────────
 
@@ -346,6 +382,7 @@ navigation.addEventListener("navigate", (event) => {
 
             customization.restoreFromHash(destination.hash);
             renderer.triggerAutoRender();
+            scripting.notifyCustomizationChanged();
         },
     });
 });
@@ -354,4 +391,5 @@ window.addEventListener("load", () => {
     customization.restoreFromHash(window.location.hash, { normalizeUrl: true });
     initProfilesUi();
     renderer.startRender();
+    publishScriptingApi();
 });

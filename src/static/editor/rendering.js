@@ -1,10 +1,11 @@
 /**
- * Worker lifecycle, render orchestration, camera application, error
- * display and STL download.
+ * Render orchestration for the editor UI: camera application, progress and
+ * error display, and downloads. Talking to the worker is done by the client
+ * from workerClient.js.
  */
 
 import { trackUmamiEvent } from "./analytics.js";
-import { compileExpression } from "./scope.js";
+import { computeExportFileStem } from "./exportFileStem.js";
 
 // ── camera helper ────────────────────────────────────────────────────
 
@@ -97,29 +98,7 @@ function setProgress(dom, message, bar = null) {
     fill.style.width = `${(bar.from + 0.9 * (bar.to - bar.from)) * 100}%`;
 }
 
-// ── export file naming ───────────────────────────────────────────────
-
-function evaluateExportFileStem(exportFileStem, customization) {
-    if (exportFileStem === null) {
-        return "";
-    }
-    if (exportFileStem.js != null) {
-        try {
-            const evaluated = compileExpression(String(exportFileStem.js), customization)(customization);
-            return evaluated == null ? "" : String(evaluated);
-        } catch (e) {
-            console.warn("Failed to evaluate export-file-stem expression", e);
-            if (exportFileStem.fixed != null) {
-                return String(exportFileStem.fixed);
-            }
-            return "";
-        }
-    }
-    if (exportFileStem.fixed != null) {
-        return String(exportFileStem.fixed);
-    }
-    return "";
-}
+// ── downloads ────────────────────────────────────────────────────────
 
 function downloadBytes(bytes, filename, mimeType) {
     const link = document.createElement("a");
@@ -134,32 +113,26 @@ function downloadBytes(bytes, filename, mimeType) {
 
 /**
  * @param {object} opts
- * @param {string}   opts.workerUrl
- * @param {string}   opts.scadInputPath
- * @param {string}   opts.previewStyle
+ * @param {object}   opts.client             - from createWorkerClient()
  * @param {*}        opts.exportFileStem     - null or {fixed?: string, js?: string}
  * @param {*}        opts.umamiTrackRender   - null or string[]
  * @param {*}        opts.umamiTrackExport   - null or string[]
  * @param {object}   opts.dom                - from getDomRefs()
  * @param {function} opts.getCustomization   - () => currentCustomization object
- * @param {function} opts.getAdditionalParamNames - () => string[]
  */
 export function createRenderer({
-    workerUrl,
-    scadInputPath,
-    previewStyle,
+    client,
     exportFileStem,
     umamiTrackRender,
     umamiTrackExport,
     dom,
     getCustomization,
-    getAdditionalParamNames,
 }) {
-    const worker = new Worker(workerUrl, { type: "module" });
-
     let isRendering = false;
     let isDirty = false;
+    // The last render's result, and the parameters it was rendered with
     let lastResult = null;
+    let lastParams = null;
     let isInitialRender = true;
     let isExporting = false;
 
@@ -173,8 +146,9 @@ export function createRenderer({
         }
     }
 
-    function exportFilename(extension) {
-        return evaluateExportFileStem(exportFileStem, getCustomization()) + "." + extension;
+    /** Name a download after the parameters its model was made from. */
+    function exportFilename(params, extension) {
+        return computeExportFileStem(exportFileStem, params) + "." + extension;
     }
 
     function setRendering(rendering) {
@@ -186,6 +160,7 @@ export function createRenderer({
         }
         if (rendering) {
             lastResult = null;
+            lastParams = null;
             dom.renderState.classList.remove("d-none");
             dom.modelViewer.classList.add("is-outdated");
             dom.modelViewer.setAttribute("aria-busy", "true");
@@ -207,122 +182,22 @@ export function createRenderer({
         }
     }
 
-    // ── worker event handlers ───────────────────────────────────────
-
     /**
-     * Start a helper worker that prepares one of the CadQuery worker's
-     * runtime files, and forward its result (see runtimeFilesWorker.js).
+     * Show progress of the editor's own renders, and of shared work such as
+     * loading the CadQuery runtime. That starts before the first render, so
+     * progress shows regardless of the render state; it is cleared when the
+     * render finishes.
      */
-    function startRuntimeFileHelper({ helperUrl, task, url }) {
-        const helper = new Worker(helperUrl, { type: "module" });
-        const finish = (message) => {
-            helper.terminate();
-            worker.postMessage(message);
-        };
-        helper.addEventListener("message", (event) => {
-            if (event.data.error) {
-                finish({ type: "runtime-file-failed", task, error: event.data.error });
-            } else {
-                finish({ type: "runtime-file", task, result: event.data.result });
-            }
-        });
-        helper.addEventListener("error", (event) => {
-            finish({ type: "runtime-file-failed", task, error: String(event.message || "helper worker failed") });
-        });
-        helper.postMessage({ task, url });
+    function showProgress(message, bar) {
+        setProgress(dom, message, bar);
+        if (bar && dom.modelLoadingOverlay) {
+            dom.modelLoadingOverlay.classList.remove("d-none");
+        }
     }
-
-    worker.addEventListener("error", (event) => {
-        console.error("Worker script error", event);
-        showRenderError(dom, {
-            summary: "Worker crashed while rendering",
-            log: String(event && event.message ? event.message : event),
-        });
-        setExporting(false);
-        setRendering(false);
-    });
-
-    worker.addEventListener("messageerror", (event) => {
-        console.error("Worker message error", event);
-        showRenderError(dom, {
-            summary: "Worker message error",
-            log: String(event && event.message ? event.message : event),
-        });
-        setExporting(false);
-        setRendering(false);
-    });
-
-    worker.addEventListener("message", (event) => {
-        if (!event.data || typeof event.data !== "object") {
-            return;
-        }
-        if (event.data.type === "prepare-runtime-file") {
-            startRuntimeFileHelper(event.data);
-            return;
-        }
-        if (event.data.type === "progress") {
-            // The CadQuery runtime starts loading before the first render
-            // starts, so show progress regardless of the render state. It is
-            // cleared when the render finishes.
-            setProgress(dom, event.data.message, event.data.bar);
-            if (event.data.bar && dom.modelLoadingOverlay) {
-                dom.modelLoadingOverlay.classList.remove("d-none");
-            }
-            return;
-        }
-        if (event.data.type === "export-ok") {
-            setExporting(false);
-            downloadBytes(event.data.bytes, exportFilename(event.data.format), "application/octet-stream");
-            if (umamiTrackExport !== null) {
-                trackUmamiEvent("export-" + event.data.format, umamiTrackExport, getCustomization());
-            }
-            return;
-        }
-        if (event.data.type === "export-error") {
-            setExporting(false);
-            console.error("Export error", event.data);
-            showRenderError(dom, {
-                summary: "Export failed: " + (event.data.error || "unknown error"),
-                log: event.data.log || "",
-            });
-            return;
-        }
-        if (event.data.type === "ok") {
-            lastResult = event.data;
-            const previousUrl = dom.modelViewer.src;
-            dom.modelViewer.src = URL.createObjectURL(new Blob([event.data.glb], { type: "model/gltf-binary" }));
-            if (previousUrl && previousUrl.startsWith("blob:")) {
-                URL.revokeObjectURL(previousUrl);
-            }
-            applyCameraFromSummary(event.data.camera, dom.modelViewer);
-            clearRenderError(dom);
-            setRendering(false);
-            if (!isInitialRender && umamiTrackRender !== null) {
-                trackUmamiEvent("render", umamiTrackRender, getCustomization());
-            }
-            isInitialRender = false;
-        }
-        if (event.data.type === "error") {
-            console.error("Worker error", event.data);
-            const summary = event.data && event.data.error ? String(event.data.error) : "Render failed";
-            const parts = [];
-            if (event.data && event.data.log) {
-                parts.push(String(event.data.log));
-            }
-            if (event.data && event.data.stack) {
-                const stack = String(event.data.stack);
-                if (stack.trim()) {
-                    parts.push("\n---\n" + stack);
-                }
-            }
-            showRenderError(dom, { summary, log: parts.join("\n") });
-            setRendering(false);
-        }
-    });
 
     // ── render control ──────────────────────────────────────────────
 
-    function startRender() {
+    async function startRender() {
         if (isRendering) {
             // Only one render runs at a time. Render the latest parameters
             // once the current render is done, instead of queueing requests
@@ -330,26 +205,31 @@ export function createRenderer({
             isDirty = true;
             return;
         }
-        const currentCustomization = getCustomization();
+        const params = JSON.parse(JSON.stringify(getCustomization()));
         clearRenderError(dom);
         setRendering(true);
-        const additionalParamNames = getAdditionalParamNames();
-        const normalParams = {};
-        const additionalParams = {};
-        for (const field in currentCustomization) {
-            if (additionalParamNames.includes(field)) {
-                additionalParams[field] = currentCustomization[field];
-            } else {
-                normalParams[field] = currentCustomization[field];
-            }
+        let result;
+        try {
+            result = await client.render(params, { onProgress: showProgress });
+        } catch (e) {
+            showRenderError(dom, { summary: e && e.message, log: e && e.log });
+            setRendering(false);
+            return;
         }
-        worker.postMessage({
-            type: "render",
-            input: scadInputPath,
-            previewStyle: previewStyle || "shaded",
-            normalParams: normalParams,
-            additionalParams: additionalParams,
-        });
+        lastResult = result;
+        lastParams = params;
+        const previousUrl = dom.modelViewer.src;
+        dom.modelViewer.src = URL.createObjectURL(new Blob([result.glb], { type: "model/gltf-binary" }));
+        if (previousUrl && previousUrl.startsWith("blob:")) {
+            URL.revokeObjectURL(previousUrl);
+        }
+        applyCameraFromSummary(result.camera, dom.modelViewer);
+        clearRenderError(dom);
+        setRendering(false);
+        if (!isInitialRender && umamiTrackRender !== null) {
+            trackUmamiEvent("render", umamiTrackRender, params);
+        }
+        isInitialRender = false;
     }
 
     function triggerAutoRender() {
@@ -377,9 +257,9 @@ export function createRenderer({
 
     dom.downloadStlButton.addEventListener("click", function () {
         if (lastResult != null) {
-            downloadBytes(lastResult.stl, exportFilename("stl"), "application/octet-stream");
+            downloadBytes(lastResult.stl, exportFilename(lastParams, "stl"), "application/octet-stream");
             if (umamiTrackExport !== null) {
-                trackUmamiEvent("export-stl", umamiTrackExport, getCustomization());
+                trackUmamiEvent("export-stl", umamiTrackExport, lastParams);
             }
         }
     });
@@ -387,10 +267,28 @@ export function createRenderer({
     if (dom.downloadStepButton) {
         // STEP files are generated on demand from the last render, since
         // exporting is slower than tessellating.
-        dom.downloadStepButton.addEventListener("click", function () {
-            if (lastResult != null && !isExporting) {
-                setExporting(true);
-                worker.postMessage({ type: "export", format: "step" });
+        dom.downloadStepButton.addEventListener("click", async function () {
+            if (lastResult == null || isExporting) {
+                return;
+            }
+            // A render may start while exporting and clear lastParams.
+            const params = lastParams;
+            setExporting(true);
+            let bytes;
+            try {
+                bytes = await client.exportFile(params, "step");
+            } catch (e) {
+                setExporting(false);
+                showRenderError(dom, {
+                    summary: "Export failed: " + ((e && e.message) || "unknown error"),
+                    log: (e && e.log) || "",
+                });
+                return;
+            }
+            setExporting(false);
+            downloadBytes(bytes, exportFilename(params, "step"), "application/octet-stream");
+            if (umamiTrackExport !== null) {
+                trackUmamiEvent("export-step", umamiTrackExport, params);
             }
         });
     }
@@ -398,5 +296,6 @@ export function createRenderer({
     return {
         startRender,
         triggerAutoRender,
+        showProgress,
     };
 }

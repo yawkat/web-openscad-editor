@@ -7,6 +7,7 @@
 
 export function getDomRefs() {
     return {
+        controls: document.getElementById("controls"),
         renderButton: document.getElementById("render"),
         renderState: document.getElementById("render-state"),
         renderProgress: document.getElementById("render-progress"),

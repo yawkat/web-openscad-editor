@@ -44,10 +44,9 @@ function base64DecodeUtf8(text) {
 /**
  * @param {object} opts
  * @param {object}   opts.defaultCustomization  - initial parameter values
- * @param {string[]} opts.additionalParamNames  - names of "additional" params
  * @param {function} opts.onChanged             - called after any value change
  */
-export function createCustomizationController({ defaultCustomization, additionalParamNames, onChanged }) {
+export function createCustomizationController({ defaultCustomization, onChanged }) {
     // Deep-clone so mutations never leak back to the frozen default.
     const currentCustomization = JSON.parse(JSON.stringify(defaultCustomization));
 
@@ -297,10 +296,6 @@ export function createCustomizationController({ defaultCustomization, additional
         return computeChangedCustomization();
     }
 
-    function getAdditionalParamNames() {
-        return additionalParamNames;
-    }
-
     return {
         restoreFromHash,
         applyCustomization,
@@ -308,6 +303,5 @@ export function createCustomizationController({ defaultCustomization, additional
         attachInputListeners,
         getCurrentCustomization,
         getChangedCustomization,
-        getAdditionalParamNames,
     };
 }

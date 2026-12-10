@@ -461,6 +461,112 @@ might want to only track parameters when users actually export their file, rathe
 
 If you leave either property undefined, no tracking will be performed.
 
+## Scripting API
+
+> **Experimental:** this API may change between versions.
+
+Model pages expose a small JavaScript API as `window.webOpenscadEditor`, so that your own scripts (added with
+`head-extra` or `description-extra-html`) can build features on top of the editor, such as rendering many parameter
+sets in one go. It works the same for OpenSCAD and CadQuery models.
+
+Rendering:
+
+- `getCustomization()`: a copy of the current customizer values, keyed by parameter name (CadQuery models use dotted
+  names like `lid.height`).
+- `render(params)`: renders the model with `params` and resolves to `{ stl }`, where `stl` is a `Blob`. Parameters you
+  leave out use the model defaults. The editor's preview is not changed. If the model fails to render, the promise
+  rejects with an `Error` whose `log` property holds the model's log. Unknown parameter names reject with a
+  `TypeError`.
+- `exportFileStem(params)`: the model's `export-file-stem` evaluated for `params`, without the file extension. Unknown
+  parameter names throw a `TypeError`.
+
+Renders share one worker with the editor and run one at a time in the order they were requested, so a long batch
+delays the preview until it is done.
+
+Editor integration:
+
+- `setCustomization(values, { reset })`: sets customizer values, as if the user had changed them: the inputs, the URL
+  and (with auto render) the preview follow. Other values are kept, or reset to their defaults with `reset: true`.
+  Setting values the editor already has does nothing. Unknown parameter names throw a `TypeError`.
+- `onCustomizationChange(listener)`: calls `listener(values)` with a copy of the customizer values whenever they
+  change, including through `setCustomization`. If a listener changes values, listeners are called again once all of
+  them have seen the current change. Returns a function that removes the listener.
+- `addButton({ label, title, primary, onClick })`: adds a button at the end of the controls below the preview, and
+  returns it.
+- `openDialog({ title, content, onClose })`: shows `content` (a DOM node) in a dialog like the editor's own, with a
+  Close button. Returns `{ element, body, footer, close() }`; add your own buttons to `footer`. The dialog is removed
+  when it closes.
+
+The API is set once the page has loaded and the customization from the URL is applied, so that `getCustomization()`
+returns the user's values. At that point the `web-openscad-editor:ready` event fires on `window`, with the API as
+`detail`.
+
+Load your script with `head-extra` to use it on every model page, or with a model's `description-extra-html` to use
+it on that model's page only:
+
+```toml
+[[model]]
+file = "nameplate.scad"
+# Load a script that adds a "Batch" button for rendering one STL per name. The generator
+# does not copy batch.js; add it to the generated site yourself.
+description-extra-html = '<script type="module" src="/batch.js"></script>'
+```
+
+```js
+// batch.js: renders the current settings once per line of text and downloads each STL
+const editor = window.webOpenscadEditor ?? await new Promise((resolve) =>
+    window.addEventListener("web-openscad-editor:ready", (e) => resolve(e.detail), { once: true }));
+
+editor.addButton({
+    label: "Batch",
+    onClick() {
+        const names = document.createElement("textarea");
+        names.className = "form-control";
+        names.rows = 8;
+        names.placeholder = "One name per line";
+        const status = document.createElement("p");
+        status.className = "form-text";
+        const content = document.createElement("div");
+        content.append(names, status);
+        const dialog = editor.openDialog({ title: "Batch render", content });
+
+        const run = document.createElement("button");
+        run.className = "btn btn-secondary";
+        run.textContent = "Render all";
+        run.addEventListener("click", async () => {
+            run.disabled = true;
+            try {
+                for (const Text of names.value.split("\n").map((l) => l.trim()).filter(Boolean)) {
+                    status.textContent = `Rendering ${Text}…`;
+                    const params = { ...editor.getCustomization(), Text };
+                    const { stl } = await editor.render(params);
+                    download(stl, editor.exportFileStem(params) + ".stl");
+                }
+                dialog.close();
+            } catch (e) {
+                // e.log holds the model's log, if the model failed to render
+                status.textContent = `Render failed: ${e.message}`;
+            } finally {
+                run.disabled = false;
+            }
+        });
+        dialog.footer.prepend(run);
+    },
+});
+
+function download(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    // Give the browser time to start the download before releasing the file
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+```
+
 ## Development
 
 ### Configuration Code Generation
