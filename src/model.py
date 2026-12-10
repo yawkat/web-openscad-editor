@@ -113,6 +113,7 @@ class ScadContext:
         self.link = self.html_file
         self.relative: str = ""  # Set later in main()
         self.worker_script_name: str = ""  # Set later in main()
+        self.script_urls: typing.List[str] = []  # Set later in main()
 
         definitions = loader.load_and_merge(config)
         groups = {}

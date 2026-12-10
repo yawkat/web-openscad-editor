@@ -70,6 +70,9 @@ uri = "https://github.com/user/project"
 export-filename-prefix = "my-project"
 # Optional: This is injected at the end of the <head> tag of all generated pages
 head-extra = "<script>alert('Hello world!')</script>"
+# Optional: JavaScript modules (relative to this file) that are copied into the output and
+# loaded on every model page. See the Scripting API section.
+scripts = ["editor-extras.js"]
 ```
 
 ### OpenSCAD Settings
@@ -174,6 +177,10 @@ export-file-stem = {js = "magnets ? 'bin-with-magnets' : 'bin'"}
 
 # Preview rendering style. Use "colors" to show OpenSCAD face colors with neutral lighting.
 preview-style = "colors"
+
+# Optional: JavaScript modules (relative to the configuration file) that are copied into the
+# output and loaded on this model's page only. See the Scripting API section.
+scripts = ["batch.js"]
 ```
 
 #### Additional Parameters
@@ -465,9 +472,9 @@ If you leave either property undefined, no tracking will be performed.
 
 > **Experimental:** this API may change between versions.
 
-Model pages expose a small JavaScript API as `window.webOpenscadEditor`, so that your own scripts (added with
-`head-extra` or `description-extra-html`) can build features on top of the editor, such as rendering many parameter
-sets in one go. It works the same for OpenSCAD and CadQuery models.
+Model pages expose a small JavaScript API as `window.webOpenscadEditor`, so that your own scripts can build features
+on top of the editor, such as rendering many parameter sets in one go. It works the same for OpenSCAD and CadQuery
+models.
 
 Rendering:
 
@@ -501,15 +508,16 @@ The API is set once the page has loaded and the customization from the URL is ap
 returns the user's values. At that point the `web-openscad-editor:ready` event fires on `window`, with the API as
 `detail`.
 
-Load your script with `head-extra` to use it on every model page, or with a model's `description-extra-html` to use
-it on that model's page only:
+Add your scripts with the `scripts` option, either in `[project]` for every model page or in a `[[model]]` for that
+model's page only. The generator copies them into the output, in a directory whose name changes with their contents so
+that browsers don't keep old copies, and loads them as module scripts. They keep their paths relative to the
+configuration file, so a script can import another one with a relative import, as long as both are listed.
 
 ```toml
 [[model]]
 file = "nameplate.scad"
-# Load a script that adds a "Batch" button for rendering one STL per name. The generator
-# does not copy batch.js; add it to the generated site yourself.
-description-extra-html = '<script type="module" src="/batch.js"></script>'
+# Adds a "Batch" button for rendering one STL per name
+scripts = ["batch.js"]
 ```
 
 ```js

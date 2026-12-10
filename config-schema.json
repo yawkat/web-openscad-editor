@@ -25,6 +25,14 @@
           "type": "string",
           "default": "",
           "description": "HTML injected at end of <head> tag"
+        },
+        "scripts": {
+          "type": "array",
+          "description": "JavaScript module files, relative to this configuration file, that are copied into the output and loaded on every model page (see the scripting API)",
+          "items": {
+            "type": "string"
+          },
+          "default": []
         }
       }
     },
@@ -218,6 +226,14 @@
         "description-extra-html": {
           "type": "string",
           "description": "Per-file HTML description"
+        },
+        "scripts": {
+          "type": "array",
+          "description": "JavaScript module files, relative to the configuration file, that are copied into the output and loaded on this model's page (see the scripting API)",
+          "items": {
+            "type": "string"
+          },
+          "default": []
         },
         "preview-style": {
           "type": ["string", "null"],

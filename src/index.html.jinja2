@@ -216,6 +216,9 @@
         };
     </script>
     <script type="module" src="./{{ static_dir }}/editor/main.js"></script>
+    {% for url in ctx.script_urls %}
+    <script type="module" src="./{{ url | e }}"></script>
+    {% endfor %}
     {% if config.project.head_extra %}
     {{ config.project.head_extra | safe }}
     {% endif %}
