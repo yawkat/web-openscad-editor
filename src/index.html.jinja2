@@ -213,6 +213,7 @@
             exportFileStem: {% if ctx.config.export_file_stem is not none %}{{ ctx.config.export_file_stem.model_dump(by_alias=True) | json_dump }}{% elif config.project.export_filename_prefix %}{{ {'fixed': config.project.export_filename_prefix} | json_dump }}{% else %}null{% endif %},
             umamiTrackRender: {% if ctx.config.umami_track_render is not none %}{{ ctx.config.umami_track_render | json_dump }}{% else %}null{% endif %},
             umamiTrackExport: {% if ctx.config.umami_track_export is not none %}{{ ctx.config.umami_track_export | json_dump }}{% else %}null{% endif %},
+            parameterSchema: {{ ctx.parameter_schema() | json_script }},
         };
     </script>
     <script type="module" src="./{{ static_dir }}/editor/main.js"></script>

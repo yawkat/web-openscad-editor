@@ -89,6 +89,10 @@ export function createScriptingApi({ client, customization, config, ui }) {
             return { stl: new Blob([result.stl], { type: "model/stl" }) };
         },
 
+        getParameterSchema() {
+            return clone(config.parameterSchema);
+        },
+
         exportFileStem(params = {}) {
             checkNames(params);
             return computeExportFileStem(config.exportFileStem, { ...config.defaultCustomization, ...params });

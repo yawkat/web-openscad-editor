@@ -221,6 +221,7 @@ def main():
         undefined=jinja2.StrictUndefined,
     )
     j2env.filters["json_dump"] = json.dumps
+    j2env.filters["json_script"] = json_for_script
     cas_dir = "cas"
     cas_out = os.path.join(args.output, cas_dir)
     os.makedirs(cas_out, exist_ok=True)
@@ -372,6 +373,16 @@ def write_worker(
     with open(os.path.join(output, name), "w") as f:
         f.write(source)
     return name
+
+
+def json_for_script(value: typing.Any) -> str:
+    """JSON that is safe inside an inline <script>, even if strings contain "</script>"."""
+    return (
+        json.dumps(value)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
 
 
 def copy_scripts(

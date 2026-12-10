@@ -182,3 +182,19 @@ def test_listeners_that_never_settle_are_stopped():
         assert.equal(calls, 20);
         """
     )
+
+
+def test_parameter_schema_is_a_copy():
+    run_node(
+        """
+        const config = {
+            defaultCustomization: { width: 10 },
+            exportFileStem: null,
+            parameterSchema: { type: "object", properties: { width: { type: "number", default: 10 } } },
+        };
+        const { api } = createScriptingApi({ client: {}, customization: {}, config, ui: {} });
+        const schema = api.getParameterSchema();
+        schema.properties.width.default = 99;
+        assert.equal(api.getParameterSchema().properties.width.default, 10);
+        """
+    )
