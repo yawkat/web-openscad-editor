@@ -42,7 +42,11 @@ runs:
 
     - name: Install OpenSCAD dependencies
       shell: bash
-      run: sudo apt-get install -y xvfb libegl1 libgl1 libopengl0
+      # Refresh the package lists first: the runner image's lists can name
+      # versions that the mirrors no longer serve.
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y xvfb libegl1 libgl1 libopengl0
 
     - name: Generate web export
       working-directory: ${{ github.action_path }}
